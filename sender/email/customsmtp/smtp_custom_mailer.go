@@ -8,13 +8,18 @@ import (
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/http"
+	netmail "net/mail"
 	"net/smtp"
 	"net/textproto"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/ainsleyclark/go-mail/mail"
 )
+
+// errInvalidHeader is returned when a header name or value is unsafe to send
+var errInvalidHeader = errors.New("invalid mail header")
 
 type smtpClient struct {
 	cfg  mail.Config
@@ -71,9 +76,12 @@ func (m *smtpClient) Send(t *mail.Transmission) (mail.Response, error) {
 	}, nil
 }
 
+// getTo returns the envelope recipients (To, CC and BCC) in a new slice,
+// the slices of the transmission are never modified.
 func (m *smtpClient) getTo(t *mail.Transmission) []string {
-	var to []string
-	to = append(t.Recipients, t.CC...)
+	to := make([]string, 0, len(t.Recipients)+len(t.CC)+len(t.BCC))
+	to = append(to, t.Recipients...)
+	to = append(to, t.CC...)
 	to = append(to, t.BCC...)
 	return to
 }
@@ -82,36 +90,27 @@ func (m *smtpClient) bytes(t *mail.Transmission) ([]byte, error) {
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
 
-	body.WriteString("MIME-Version: 1.0\n")
-	body.WriteString(fmt.Sprintf("Subject: %s\n", t.Subject))
-	body.WriteString(fmt.Sprintf("To: %s\n", strings.Join(t.Recipients, ",")))
-	if t.HasCC() {
-		body.WriteString(fmt.Sprintf("CC: %s\n", strings.Join(t.CC, ",")))
+	if err := m.writeHeaders(body, t, writer.Boundary()); err != nil {
+		return nil, err
 	}
-	body.WriteString("Content-Type: multipart/alternative; boundary=" + writer.Boundary() + "\n\n")
 
-	var (
-		part io.Writer
-		err  error
-	)
 	if t.PlainText != "" {
-		part, err = createQuoteTypePart(writer, "text/plain")
-		if err != nil {
+		if err := writeQuotedPart(writer, "text/plain", t.PlainText); err != nil {
 			return nil, err
 		}
-		_, _ = part.Write([]byte(t.PlainText))
 	}
 
 	if t.HTML != "" {
-		part, err = createQuoteTypePart(writer, "text/html")
-		if err != nil {
+		if err := writeQuotedPart(writer, "text/html", t.HTML); err != nil {
 			return nil, err
 		}
-		_, _ = part.Write([]byte(t.HTML))
 	}
 
 	for _, attachment := range t.Attachments {
-		part, err = writer.CreatePart(textproto.MIMEHeader{
+		if err := validateHeaderValue("attachment filename", attachment.Filename); err != nil {
+			return nil, err
+		}
+		part, err := writer.CreatePart(textproto.MIMEHeader{
 			"Content-Type":              {attachment.Mime()},
 			"Content-Transfer-Encoding": {"base64"},
 			"Content-Disposition":       {"attachment; filename=" + attachment.Filename},
@@ -119,25 +118,113 @@ func (m *smtpClient) bytes(t *mail.Transmission) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		_, _ = part.Write([]byte(attachment.B64()))
+		if _, err = io.WriteString(part, attachment.B64()); err != nil {
+			return nil, err
+		}
 	}
 
-	_ = writer.Close()
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
 
 	return body.Bytes(), nil
 }
 
-// https://github.com/domodwyer/mailyak/blob/master/attachments.go#L142
-func createQuoteTypePart(writer *multipart.Writer, contentType string) (part io.Writer, err error) {
-	header := textproto.MIMEHeader{
-		"Content-Type":              []string{contentType},
-		"Content-Transfer-Encoding": []string{"quoted-printable"},
+// writeHeaders writes the message header block including the empty line
+// which separates it from the body.
+func (m *smtpClient) writeHeaders(body *bytes.Buffer, t *mail.Transmission, boundary string) error {
+	// Validate the raw values, before the address formatting can encode them
+	if err := validateHeaderValue("From", m.cfg.FromName+m.cfg.FromAddress); err != nil {
+		return err
+	}
+	from := netmail.Address{Name: m.cfg.FromName, Address: m.cfg.FromAddress}
+
+	headers := [][2]string{
+		{"MIME-Version", "1.0"},
+		{"From", from.String()},
+		{"Subject", t.Subject},
+		{"To", strings.Join(t.Recipients, ",")},
+	}
+	if t.HasCC() {
+		headers = append(headers, [2]string{"CC", strings.Join(t.CC, ",")})
 	}
 
-	part, err = writer.CreatePart(header)
-	if err != nil {
-		return nil, err
+	// Sort custom headers to keep the output deterministic
+	names := make([]string, 0, len(t.Headers))
+	for name := range t.Headers {
+		if !isReservedHeader(name) {
+			names = append(names, name)
+		}
 	}
-	part = quotedprintable.NewWriter(part)
-	return part, err
+	sort.Strings(names)
+	for _, name := range names {
+		if err := validateHeaderName(name); err != nil {
+			return err
+		}
+		headers = append(headers, [2]string{name, t.Headers[name]})
+	}
+
+	headers = append(headers, [2]string{"Content-Type", "multipart/alternative; boundary=" + boundary})
+
+	for _, header := range headers {
+		if err := validateHeaderValue(header[0], header[1]); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(body, "%s: %s\n", header[0], header[1])
+	}
+	body.WriteString("\n")
+	return nil
+}
+
+// isReservedHeader reports whether the header is controlled by the mailer
+// itself. Custom values are skipped, as they would duplicate the generated
+// header, break the MIME structure or disclose the BCC list.
+func isReservedHeader(name string) bool {
+	switch strings.ToLower(name) {
+	case "mime-version", "from", "subject", "to", "cc", "bcc",
+		"content-type", "content-transfer-encoding":
+		return true
+	}
+	return false
+}
+
+// validateHeaderName accepts only the characters allowed in a field name:
+// printable US-ASCII except space and colon (RFC 5322, section 3.6.8).
+func validateHeaderName(name string) error {
+	if name == "" {
+		return fmt.Errorf("%w: empty name", errInvalidHeader)
+	}
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; c <= ' ' || c > '~' || c == ':' {
+			return fmt.Errorf("%w: invalid name %q", errInvalidHeader, name)
+		}
+	}
+	return nil
+}
+
+// validateHeaderValue rejects line breaks, which allow to inject
+// additional headers or message content.
+func validateHeaderValue(name, value string) error {
+	if strings.ContainsAny(value, "\r\n") {
+		return fmt.Errorf("%w: %s must not contain CR or LF", errInvalidHeader, name)
+	}
+	return nil
+}
+
+// writeQuotedPart writes content as a complete quoted-printable part.
+func writeQuotedPart(writer *multipart.Writer, contentType, content string) error {
+	part, err := writer.CreatePart(textproto.MIMEHeader{
+		"Content-Type":              {contentType},
+		"Content-Transfer-Encoding": {"quoted-printable"},
+	})
+	if err != nil {
+		return err
+	}
+	quoted := quotedprintable.NewWriter(part)
+	if _, err = io.WriteString(quoted, content); err != nil {
+		return err
+	}
+	// The last line stays buffered until Close, which must happen
+	// before the next part is created
+	return quoted.Close()
 }
