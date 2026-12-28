@@ -2,6 +2,9 @@ package sendmsg
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"sort"
 
 	"github.com/demdxx/sendmsg/template"
 )
@@ -26,7 +29,11 @@ func (m *DefaultMessanger) RegisterSender(name string, sender Sender) *DefaultMe
 	return m
 }
 
-// Send sends the message to all senders that are allowed
+// Send sends the message to all allowed senders in the order of their names.
+//
+// An error of one sender doesn't stop the others, all errors are joined and can
+// be checked with errors.Is and errors.As. When the context is done the remaining
+// senders are skipped.
 func (m *DefaultMessanger) Send(ctx context.Context, opts ...SendOption) error {
 	if len(m.senders) == 0 {
 		return ErrNoSenders
@@ -35,21 +42,30 @@ func (m *DefaultMessanger) Send(ctx context.Context, opts ...SendOption) error {
 	for _, opt := range opts {
 		opt(options)
 	}
-	message, err := options.GetMessage(m.templateStore)
+	message, err := options.getMessage(ctx, m.templateStore)
 	if err != nil {
 		return err
 	}
-	sent := false
-	for name, sender := range m.senders {
+	names := make([]string, 0, len(m.senders))
+	for name := range m.senders {
 		if options.IsAllowed(name) {
-			if err := sender.Send(ctx, message); err != nil {
-				return err
-			}
-			sent = true
+			names = append(names, name)
 		}
 	}
-	if !sent {
+	if len(names) == 0 {
 		return ErrMessageNotSent
 	}
-	return nil
+	sort.Strings(names)
+
+	var errs []error
+	for _, name := range names {
+		err := ctx.Err()
+		if err == nil {
+			err = m.senders[name].Send(ctx, message)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("sender %q: %w", name, err))
+		}
+	}
+	return errors.Join(errs...)
 }

@@ -83,7 +83,7 @@ func (t *Template[TMPL]) IsHTML() bool {
 
 // Subject returns the subject of the template
 func (t *Template[TMPL]) Subject(ctx context.Context, vars map[string]any) (string, error) {
-	extVars := xtypes.Map[string, any](t.vars).Merge(vars, t.vars)
+	extVars := xtypes.Map[string, any](t.vars).Merge(vars)
 	if t.preRender != nil {
 		var err error
 		if extVars, err = t.preRender(ctx, extVars); err != nil {
@@ -95,7 +95,7 @@ func (t *Template[TMPL]) Subject(ctx context.Context, vars map[string]any) (stri
 
 // Render renders the template with the given params
 func (t *Template[TMPL]) Render(ctx context.Context, wr io.Writer, params map[string]any) error {
-	extParams := xtypes.Map[string, any](t.vars).Merge(params, t.vars)
+	extParams := xtypes.Map[string, any](t.vars).Merge(params)
 	if t.preRender != nil {
 		var err error
 		if extParams, err = t.preRender(ctx, extParams); err != nil {

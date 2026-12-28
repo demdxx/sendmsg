@@ -28,8 +28,9 @@ func (m *TemplateMessage) GetCC() []string         { return m.CC }
 func (m *TemplateMessage) GetBCC() []string        { return m.BCC }
 func (m *TemplateMessage) GetAttaches() []Attach   { return m.Attaches }
 
+// GetSubject returns the subject. The message variables have priority over the given defaults.
 func (m *TemplateMessage) GetSubject(ctx context.Context, vars map[string]any) (string, error) {
-	return m.Template.Subject(ctx, xtypes.Map[string, any](m.Vars).Merge(vars))
+	return m.Template.Subject(ctx, xtypes.Map[string, any](vars).Merge(m.Vars))
 }
 
 func (m *TemplateMessage) GetHTML(ctx context.Context, vars map[string]any) (string, error) {
@@ -48,7 +49,7 @@ func (m *TemplateMessage) GetPlainText(ctx context.Context, vars map[string]any)
 
 func (m *TemplateMessage) renderTmpl(ctx context.Context, vars map[string]any) (string, error) {
 	var buf bytes.Buffer
-	err := m.Template.Render(ctx, &buf, xtypes.Map[string, any](m.Vars).Merge(vars))
+	err := m.Template.Render(ctx, &buf, xtypes.Map[string, any](vars).Merge(m.Vars))
 	if err != nil {
 		return "", err
 	}
