@@ -52,6 +52,10 @@ func (o *SendOptions) IsAllowed(sender string) bool {
 
 // GetMessage returns the message to send
 func (o *SendOptions) GetMessage(storage template.Storage) (Message, error) {
+	return o.getMessage(context.Background(), storage)
+}
+
+func (o *SendOptions) getMessage(ctx context.Context, storage template.Storage) (Message, error) {
 	if o.Message != nil {
 		return o.Message, nil
 	}
@@ -62,7 +66,7 @@ func (o *SendOptions) GetMessage(storage template.Storage) (Message, error) {
 		if storage == nil {
 			return nil, ErrTemplateStorageNotDefined
 		}
-		template, err := storage.Template(context.Background(), o.TemplateName)
+		template, err := storage.Template(ctx, o.TemplateName)
 		if err != nil {
 			return nil, err
 		}

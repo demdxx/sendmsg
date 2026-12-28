@@ -90,6 +90,29 @@ err = messanger.Send(ctx,
 )
 ```
 
+Use `attach.NewIO` to read an attachment from an `io.Reader`.
+
+### Variables
+
+Variables with the same name are applied in the following order, the last one wins:
+
+1. defaults of the template: `godef.WithHTMLVars`, `godef.WithTextVars`
+2. defaults of the sender: `email.WithVars`
+3. variables of the message: `sendmsg.WithVars`
+
+Values are escaped in HTML content. Use the `template.HTML` type from
+`html/template` to insert trusted markup.
+
+### Several senders
+
+Without `sendmsg.WithSender` the message is sent by all registered senders in the
+order of their names. An error of one sender doesn't stop the others: `Send`
+returns all errors joined, use `errors.Is` and `errors.As` to check them.
+
+The context deadline and cancellation are supported by the `smtp` and `mailgun`
+drivers and by custom mailers which implement `email.ContextMailer`. For other
+drivers the context is checked only before sending.
+
 ## Email drivers
 
 The driver name is the first argument of `email.WithConfig`; an empty name means

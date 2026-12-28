@@ -51,6 +51,11 @@ func New(cfg mail.Config) (mail.Mailer, error) {
 
 // Send mail via the Mailgun API
 func (m *mailgunClient) Send(t *mail.Transmission) (mail.Response, error) {
+	return m.SendContext(context.Background(), t)
+}
+
+// SendContext sends mail via the Mailgun API with the context
+func (m *mailgunClient) SendContext(ctx context.Context, t *mail.Transmission) (mail.Response, error) {
 	if err := t.Validate(); err != nil {
 		return mail.Response{}, err
 	}
@@ -70,7 +75,7 @@ func (m *mailgunClient) Send(t *mail.Transmission) (mail.Response, error) {
 		msg.AddHeader(key, value)
 	}
 
-	message, id, err := m.client.Send(context.Background(), msg)
+	message, id, err := m.client.Send(ctx, msg)
 	if err != nil {
 		var respErr *mailgunsdk.UnexpectedResponseError
 		if errors.As(err, &respErr) {

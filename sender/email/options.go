@@ -1,6 +1,8 @@
 package email
 
 import (
+	"context"
+
 	"github.com/ainsleyclark/go-mail/mail"
 	"github.com/pkg/errors"
 )
@@ -13,6 +15,12 @@ type Config = mail.Config
 
 // Mailer is the interface that wraps the basic Send method
 type Mailer = mail.Mailer
+
+// ContextMailer is an optional interface of the Mailer, which supports cancellation and deadlines
+type ContextMailer interface {
+	Mailer
+	SendContext(ctx context.Context, t *mail.Transmission) (mail.Response, error)
+}
 
 // Options for email sender
 type Options struct {
@@ -47,7 +55,7 @@ func WithConfig(driver string, cfg *Config) Option {
 	}
 }
 
-// WithVars sets default vars
+// WithVars sets default vars, which can be overridden by variables of the message
 func WithVars(vars map[string]any) Option {
 	return func(o *Options) {
 		o.vars = vars

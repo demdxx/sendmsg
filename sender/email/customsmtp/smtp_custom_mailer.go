@@ -2,6 +2,7 @@ package customsmtp
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -29,7 +30,7 @@ type smtpClient struct {
 
 // smtpSendFunc defines the function for ending
 // SMTP mail.Transmissions.
-type smtpSendFunc func(addr string, a smtp.Auth, from string, to []string, msg []byte) error
+type smtpSendFunc func(ctx context.Context, addr string, a smtp.Auth, from string, to []string, msg []byte) error
 
 // NewSMTP creates a new smtp client. Configuration
 // is validated before initialisation.
@@ -48,7 +49,7 @@ func NewSMTP(cfg mail.Config) (mail.Mailer, error) {
 	}
 	return &smtpClient{
 		cfg:  cfg,
-		send: smtp.SendMail,
+		send: sendMail,
 	}, nil
 }
 
@@ -56,6 +57,12 @@ func NewSMTP(cfg mail.Config) (mail.Mailer, error) {
 // before sending and attachments are added. Returns
 // an error upon failure.
 func (m *smtpClient) Send(t *mail.Transmission) (mail.Response, error) {
+	return m.SendContext(context.Background(), t)
+}
+
+// SendContext is the same as Send, but sending can be interrupted by the context.
+// Without a deadline in the context the default timeout is used.
+func (m *smtpClient) SendContext(ctx context.Context, t *mail.Transmission) (mail.Response, error) {
 	err := t.Validate()
 	if err != nil {
 		return mail.Response{}, err
@@ -66,7 +73,7 @@ func (m *smtpClient) Send(t *mail.Transmission) (mail.Response, error) {
 	if err != nil {
 		return mail.Response{}, err
 	}
-	err = m.send(m.cfg.URL+":"+strconv.Itoa(m.cfg.Port), auth, m.cfg.FromAddress, m.getTo(t), mailData)
+	err = m.send(ctx, m.cfg.URL+":"+strconv.Itoa(m.cfg.Port), auth, m.cfg.FromAddress, m.getTo(t), mailData)
 	if err != nil {
 		return mail.Response{}, err
 	}

@@ -7,6 +7,7 @@ import (
 
 type Option[TMPL itmpl] func(*Template[TMPL])
 
+// WithVars sets default variables, which can be overridden by variables of the message
 func WithVars[TMPL itmpl](vars map[string]any) Option[TMPL] {
 	return func(t *Template[TMPL]) {
 		t.vars = vars

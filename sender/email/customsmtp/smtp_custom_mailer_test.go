@@ -2,6 +2,7 @@ package customsmtp
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -32,7 +33,7 @@ func newTestClient(t *testing.T, sendErr error) (*smtpClient, *sentMail) {
 	})
 	require.NoError(t, err)
 	client, sent := mailer.(*smtpClient), &sentMail{}
-	client.send = func(addr string, _ smtp.Auth, from string, to []string, msg []byte) error {
+	client.send = func(_ context.Context, addr string, _ smtp.Auth, from string, to []string, msg []byte) error {
 		*sent = sentMail{addr: addr, from: from, to: to, msg: msg}
 		return sendErr
 	}

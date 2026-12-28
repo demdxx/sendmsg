@@ -24,16 +24,18 @@ func (m *DefaultMessage) GetCC() []string         { return m.CC }
 func (m *DefaultMessage) GetBCC() []string        { return m.BCC }
 func (m *DefaultMessage) GetAttaches() []Attach   { return m.Attaches }
 
+// GetSubject returns the subject. The message variables have priority over the given defaults.
 func (m *DefaultMessage) GetSubject(ctx context.Context, vars map[string]any) (string, error) {
-	return va.ReplaceVars(m.Subject, xtypes.Map[string, any](m.Vars).Merge(vars)), nil
+	return va.ReplaceVars(m.Subject, xtypes.Map[string, any](vars).Merge(m.Vars)), nil
 }
 
+// GetHTML returns the HTML content. Values of variables are escaped, except for the template.HTML type.
 func (m *DefaultMessage) GetHTML(ctx context.Context, vars map[string]any) (string, error) {
-	return va.ReplaceVars(m.HTML, xtypes.Map[string, any](m.Vars).Merge(vars)), nil
+	return va.ReplaceVarsHTML(m.HTML, xtypes.Map[string, any](vars).Merge(m.Vars)), nil
 }
 
 func (m *DefaultMessage) GetPlainText(ctx context.Context, vars map[string]any) (string, error) {
-	return va.ReplaceVars(m.PlainText, xtypes.Map[string, any](m.Vars).Merge(vars)), nil
+	return va.ReplaceVars(m.PlainText, xtypes.Map[string, any](vars).Merge(m.Vars)), nil
 }
 
 func (m *DefaultMessage) GetVars() map[string]any { return m.Vars }

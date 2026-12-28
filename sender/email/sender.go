@@ -2,6 +2,7 @@ package email
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/ainsleyclark/go-mail/mail"
 
@@ -35,10 +36,21 @@ func New(opts ...Option) (*Sender, error) {
 	}, nil
 }
 
-// Send sends message to the target
+// Send sends message to the target.
+//
+// The context can interrupt sending only if the mailer implements ContextMailer,
+// otherwise it is checked before sending.
 func (s *Sender) Send(ctx context.Context, message sendmsg.Message) error {
 	tx, err := s.transmitionFromMessage(ctx, message)
-	if err == nil {
+	if err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if mailer, ok := s.mailer.(ContextMailer); ok {
+		_, err = mailer.SendContext(ctx, tx)
+	} else {
 		_, err = s.mailer.Send(tx)
 	}
 	return err
@@ -67,9 +79,16 @@ func (s *Sender) transmitionFromMessage(ctx context.Context, message sendmsg.Mes
 		Headers:    s.defaultHeaders,
 	}
 	for _, attach := range message.GetAttaches() {
+		content := attach.Content()
+		// Streamed attachments can fail while reading
+		if reader, ok := attach.(interface{ Err() error }); ok {
+			if err := reader.Err(); err != nil {
+				return nil, fmt.Errorf("read attachment %q: %w", attach.Name(), err)
+			}
+		}
 		tx.Attachments = append(tx.Attachments, mail.Attachment{
 			Filename: attach.Name(),
-			Bytes:    attach.Content(),
+			Bytes:    content,
 		})
 	}
 	return tx, nil
