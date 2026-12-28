@@ -83,10 +83,10 @@ func (m *smtpClient) bytes(t *mail.Transmission) ([]byte, error) {
 	writer := multipart.NewWriter(body)
 
 	body.WriteString("MIME-Version: 1.0\n")
-	body.WriteString(fmt.Sprintf("Subject: %s\n", t.Subject))
-	body.WriteString(fmt.Sprintf("To: %s\n", strings.Join(t.Recipients, ",")))
+	fmt.Fprintf(body, "Subject: %s\n", t.Subject)
+	fmt.Fprintf(body, "To: %s\n", strings.Join(t.Recipients, ","))
 	if t.HasCC() {
-		body.WriteString(fmt.Sprintf("CC: %s\n", strings.Join(t.CC, ",")))
+		fmt.Fprintf(body, "CC: %s\n", strings.Join(t.CC, ","))
 	}
 	body.WriteString("Content-Type: multipart/alternative; boundary=" + writer.Boundary() + "\n\n")
 
