@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	netmail "net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"testing"
 
@@ -46,24 +47,38 @@ func testTransmission() *mail.Transmission {
 	}
 }
 
-func parse(t *testing.T, msg []byte) (netmail.Header, [][]byte) {
+type testPart struct {
+	header textproto.MIMEHeader
+	data   []byte
+}
+
+func parseMultipart(t *testing.T, contentType, expected string, body io.Reader) []testPart {
 	t.Helper()
-	m, err := netmail.ReadMessage(bytes.NewReader(msg))
+	mediaType, params, err := mime.ParseMediaType(contentType)
 	require.NoError(t, err)
-	_, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))
-	require.NoError(t, err)
-	var parts [][]byte
+	require.Equal(t, expected, mediaType)
+	var parts []testPart
 	// The reader decodes quoted-printable parts transparently
-	for r := multipart.NewReader(m.Body, params["boundary"]); ; {
+	for r := multipart.NewReader(body, params["boundary"]); ; {
 		part, err := r.NextPart()
 		if errors.Is(err, io.EOF) {
-			return m.Header, parts
+			return parts
 		}
 		require.NoError(t, err)
 		data, err := io.ReadAll(part)
 		require.NoError(t, err)
-		parts = append(parts, data)
+		parts = append(parts, testPart{header: part.Header, data: data})
 	}
+}
+
+func parse(t *testing.T, msg []byte, expected string) (netmail.Header, []testPart) {
+	t.Helper()
+	for _, line := range strings.Split(string(msg), "\n") {
+		assert.LessOrEqual(t, len(strings.TrimSuffix(line, "\r")), 998, "RFC 5322 line limit")
+	}
+	m, err := netmail.ReadMessage(bytes.NewReader(msg))
+	require.NoError(t, err)
+	return m.Header, parseMultipart(t, m.Header.Get("Content-Type"), expected, m.Body)
 }
 
 func TestSend(t *testing.T) {
@@ -73,7 +88,12 @@ func TestSend(t *testing.T) {
 	tx.CC = []string{"cc@example.com"}
 	tx.BCC = []string{"bcc@example.com"}
 	tx.Headers = map[string]string{"X-Test": "value", "Bcc": "leak@example.com", "content-type": "text/plain"}
-	tx.Attachments = []mail.Attachment{{Filename: "file.txt", Bytes: []byte("content")}}
+	tx.Subject = strings.Repeat("Тема письма ", 100)
+	content := bytes.Repeat([]byte("content"), 1000)
+	tx.Attachments = []mail.Attachment{
+		{Filename: "отчёт за год.txt", Bytes: content},
+		{Filename: "a \"b\".txt", Bytes: []byte("x")},
+	}
 
 	_, err := client.Send(tx)
 	require.NoError(t, err)
@@ -81,11 +101,13 @@ func TestSend(t *testing.T) {
 	assert.Equal(t, "from@example.com", sent.from)
 	assert.Equal(t, []string{"a@example.com", "cc@example.com", "bcc@example.com"}, sent.to)
 
-	header, parts := parse(t, sent.msg)
+	header, parts := parse(t, sent.msg, "multipart/mixed")
 	from, err := header.AddressList("From")
 	require.NoError(t, err)
 	assert.Equal(t, []*netmail.Address{{Name: "Почта", Address: "from@example.com"}}, from)
-	assert.Equal(t, "Subject", header.Get("Subject"))
+	subject, err := new(mime.WordDecoder).DecodeHeader(header.Get("Subject"))
+	require.NoError(t, err)
+	assert.Equal(t, tx.Subject, subject)
 	assert.Equal(t, "a@example.com", header.Get("To"))
 	assert.Equal(t, "cc@example.com", header.Get("Cc"))
 	assert.Equal(t, "value", header.Get("X-Test"))
@@ -93,9 +115,23 @@ func TestSend(t *testing.T) {
 	assert.Len(t, header["Content-Type"], 1)
 
 	require.Len(t, parts, 3)
-	assert.Equal(t, tx.PlainText, string(parts[0]))
-	assert.Equal(t, tx.HTML, string(parts[1]))
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("content")), string(parts[2]))
+	texts := parseMultipart(t, parts[0].header.Get("Content-Type"), "multipart/alternative", bytes.NewReader(parts[0].data))
+	require.Len(t, texts, 2)
+	assert.Equal(t, "text/plain; charset=utf-8", texts[0].header.Get("Content-Type"))
+	assert.Equal(t, tx.PlainText, string(texts[0].data))
+	assert.Equal(t, "text/html; charset=utf-8", texts[1].header.Get("Content-Type"))
+	assert.Equal(t, tx.HTML, string(texts[1].data))
+
+	for i, attachment := range tx.Attachments {
+		part := parts[i+1]
+		disposition, params, err := mime.ParseMediaType(part.header.Get("Content-Disposition"))
+		require.NoError(t, err)
+		assert.Equal(t, "attachment", disposition)
+		assert.Equal(t, attachment.Filename, params["filename"])
+		data, err := base64.StdEncoding.DecodeString(string(part.data))
+		require.NoError(t, err)
+		assert.Equal(t, attachment.Bytes, data)
+	}
 }
 
 func TestSendCustomFrom(t *testing.T) {
@@ -104,7 +140,10 @@ func TestSendCustomFrom(t *testing.T) {
 	tx.Headers = map[string]string{"From": "other@example.com"}
 	_, err := client.Send(tx)
 	require.NoError(t, err)
-	header, _ := parse(t, sent.msg)
+	header, parts := parse(t, sent.msg, "multipart/alternative")
+	require.Len(t, parts, 1)
+	assert.Equal(t, tx.HTML, string(parts[0].data))
+	assert.Equal(t, "Subject", header.Get("Subject"))
 	assert.Equal(t, []string{"other@example.com"}, header["From"])
 }
 
