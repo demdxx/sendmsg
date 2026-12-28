@@ -1,58 +1,131 @@
 # Message sender abstraction
 
-## Usage
+`sendmsg` is a small Go library which provides a single interface for sending
+messages through different channels. Messages can be built from raw content or
+from templates and delivered by one or several registered senders.
+
+- Email delivery via SMTP, Mailgun, SendGrid, SparkPost, Postal and Postmark
+- HTML and text templates with default variables and pre-render hooks
+- Recipients, CC, BCC, default headers and attachments
+- Custom senders via the `sendmsg.Sender` interface
+
+## Installation
+
+Requires Go 1.24 or newer.
 
 ```sh
 go get github.com/demdxx/sendmsg
 ```
 
+## Usage
+
 ```go
 package main
 
 import (
-  "fmt"
+  "context"
   "log"
 
   "github.com/demdxx/sendmsg"
-  "github.com/demdxx/sendmsg/email"
+  "github.com/demdxx/sendmsg/sender/email"
   "github.com/demdxx/sendmsg/template"
+  "github.com/demdxx/sendmsg/template/godef"
 )
 
 func main() {
-  smtpSender, err := email.New(
-    email.WithConfig(email.Config{
+  ctx := context.Background()
+
+  emailSender, err := email.New(
+    email.WithConfig("smtp", &email.Config{
       URL:         "smtp.gmail.com",
+      Port:        587,
       FromAddress: "hello@mail.com",
       FromName:    "Mailer",
       Password:    "password",
-      Port:        587,
     }),
     // Default vars for all messages
     email.WithVars(map[string]any{
       "company": "My Awesome Company",
     }),
   )
-
   if err != nil {
     log.Fatal(err)
   }
 
-  // ...
-  templateStorage := template.NewDefaultStorage(registerTmpl, resetPasswordTmpl)
-  messanger := sendmsg.NewDefaultMessanger(templateStorage).
-                       RegisterSender("email", smtpSender)
+  registerTmpl, err := godef.NewHTMLTemplate(
+    "register",
+    "Welcome to {{.company}}",
+    "<p>Hello, {{.name}}!</p>",
+  )
+  if err != nil {
+    log.Fatal(err)
+  }
 
-  // ...
-  err := messanger.Send(ctx,
+  messanger := sendmsg.NewDefaultMessanger(template.NewDefaultStorage(registerTmpl)).
+    RegisterSender("email", emailSender)
+
+  err = messanger.Send(ctx,
     sendmsg.WithTemplate("register"),
     sendmsg.WithSender("email"),
+    sendmsg.WithRecipients([]string{"smith@mail.com"}, nil, nil),
     sendmsg.WithVars(map[string]any{
-      "name": "Mr. Smith", 
-      "email": "smith@mail.com",
+      "name": "Mr. Smith",
     }),
   )
+  if err != nil {
+    log.Fatal(err)
+  }
 }
 ```
+
+A message can also be sent without a template. In this case the subject and both
+HTML and text contents are required:
+
+```go
+err = messanger.Send(ctx,
+  sendmsg.WithRecipients([]string{"smith@mail.com"}, nil, nil),
+  sendmsg.WithSubject("Your report"),
+  sendmsg.WithContent("<p>See the attachment</p>", "See the attachment"),
+  sendmsg.WithAttaches(attach.NewRaw("report.txt", "text/plain", []byte("..."))),
+)
+```
+
+## Email drivers
+
+The driver name is the first argument of `email.WithConfig`; an empty name means
+`smtp`. `FromAddress` and `FromName` are required for all drivers.
+
+| Driver      | Other config fields                                 | Implementation |
+|-------------|-----------------------------------------------------|----------------|
+| `smtp`      | `URL` (host), `Port`, `Password`                    | built-in |
+| `mailgun`   | `APIKey`, `Domain`, `URL` (optional)                | [mailgun-go/v4](https://github.com/mailgun/mailgun-go) |
+| `sendgrid`  | `APIKey`                                            | [go-mail](https://github.com/ainsleyclark/go-mail) |
+| `sparkpost` | `APIKey`, `URL`                                     | [go-mail](https://github.com/ainsleyclark/go-mail) |
+| `postal`    | `APIKey`, `URL`                                     | [go-mail](https://github.com/ainsleyclark/go-mail) |
+| `postmark`  | `APIKey`                                            | [go-mail](https://github.com/ainsleyclark/go-mail) |
+
+All email drivers require HTML content, so use HTML templates for emails.
+
+Any other provider can be connected with `email.WithMailer`, which accepts an
+implementation of the `email.Mailer` interface.
+
+### Mailgun
+
+```go
+emailSender, err := email.New(
+  email.WithConfig("mailgun", &email.Config{
+    Domain:      "mg.example.com",
+    APIKey:      "api-key",
+    FromAddress: "hello@example.com",
+    FromName:    "Mailer",
+    // Optional, the US region is used by default
+    URL: "https://api.eu.mailgun.net",
+  }),
+)
+```
+
+The API version in `URL` can be omitted, `/v3` is used by default. Set `Client`
+to use a custom `*http.Client`; the default one has a 10 second timeout.
 
 ## TODO
 
